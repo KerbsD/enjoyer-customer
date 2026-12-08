@@ -4,44 +4,41 @@ import type { PublicItem } from "@/types/public";
 import { CART_MAX_QUANTITY, CART_NOTE_LIMIT } from "@/constants/cart";
 
 const money = z.string().regex(/^\d+\.\d{2}$/);
+const catalogPrice = z.string().regex(/^\d{1,8}\.\d{2}$/);
 const id = z.number().int().positive();
-export const cartSchema = z.object({
-  id: z.string().min(1),
-  version: z.number().int().nonnegative(),
-  reviewFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-  updatedAt: z.iso.datetime(),
-  items: z.array(z.object({
+export const pricedLineSchema = z.object({
+  menuItem: z.object({
     id,
-    menuItem: z.object({
-      id,
-      name: z.string(),
-      price: money,
-      isAvailable: z.boolean(),
-      isHidden: z.boolean(),
-    }),
-    quantity: z.number().int().min(1).max(CART_MAX_QUANTITY),
-    note: z.string().max(CART_NOTE_LIMIT),
-    options: z.array(z.object({
-      id,
-      name: z.string(),
-      priceDelta: money,
-      isAvailable: z.boolean(),
-      groupId: id,
-      groupName: z.string(),
-    })),
-    unitPrice: money,
-    lineTotal: money,
-  })),
-  totals: z.object({
-    itemCount: z.number().int().nonnegative(),
-    subtotal: money,
-    total: money,
+    name: z.string(),
+    price: catalogPrice,
+    isAvailable: z.boolean(),
+    isHidden: z.boolean(),
   }),
+  quantity: z.number().int().min(1).max(CART_MAX_QUANTITY),
+  note: z.string().max(CART_NOTE_LIMIT),
+  options: z.array(z.object({
+    id,
+    name: z.string(),
+    priceDelta: catalogPrice,
+    isAvailable: z.boolean(),
+    groupId: id,
+    groupName: z.string(),
+  })).max(50),
+  unitPrice: money,
+  lineTotal: money,
+});
+export const cartLineSchema = pricedLineSchema.extend({ id });
+export const cartTotalsSchema = z.object({
+  itemCount: z.number().int().nonnegative(),
+  subtotal: money,
+  total: money,
 });
 
 export const cartCustomizationFields = z.strictObject({
   quantity: z.number().int().min(1).max(CART_MAX_QUANTITY),
-  note: z.string().trim().max(CART_NOTE_LIMIT),
+  note: z.string().trim().max(CART_NOTE_LIMIT).refine(
+    (value) => !value.includes("\0"), "Notes cannot contain a NUL character.",
+  ),
   optionIds: z.array(z.number().int().positive()).max(50),
 });
 

@@ -15,9 +15,7 @@ import { useItemCustomizer } from "./useItemCustomizer";
 export default function ItemCustomizer({
   item,
   line,
-  busy,
   onSave,
-  actionError,
   onClose,
 }: ItemCustomizerProps) {
   const {
@@ -30,7 +28,6 @@ export default function ItemCustomizer({
     quantity,
     setQuantity,
     error,
-    attempted,
     unit,
   } = useItemCustomizer({ item, line, onSave, onClose });
 
@@ -41,7 +38,7 @@ export default function ItemCustomizer({
       onClose={onClose}
       returnFocusId="cart-trigger"
     >
-      <form ref={form} onSubmit={(event) => void submit(event)}>
+      <form ref={form} onSubmit={submit}>
         {item.description && (
           <p className="mt-1 mb-4 text-sm leading-normal text-secondary">
             {item.description}
@@ -70,7 +67,7 @@ export default function ItemCustomizer({
                   name={`option-group-${group.id}`}
                   className="size-4.5 shrink-0 accent-[#a57600]"
                   checked={selected.includes(option.id)}
-                  disabled={!option.isAvailable || busy}
+                  disabled={!option.isAvailable}
                   onChange={() =>
                     toggle(group.id, option.id, group.maxSelections)
                   }
@@ -93,7 +90,6 @@ export default function ItemCustomizer({
           hint={`Optional · max ${CART_NOTE_LIMIT}`}
           maxLength={CART_NOTE_LIMIT}
           value={note}
-          disabled={busy}
           rows={3}
           placeholder="Special requests? Tell us here."
           onChange={(event) => setNote(event.target.value)}
@@ -103,26 +99,23 @@ export default function ItemCustomizer({
           value={quantity}
           min={1}
           max={CART_MAX_QUANTITY}
-          disabled={busy}
           onChange={setQuantity}
         />
-        {(error || (attempted && actionError)) && (
+        {error && (
           <p
              data-form-error
              className="text-[13px] font-bold text-[#a02f16]"
             role="alert"
           >
-            {error ||
-              actionError ||
-              "Could not save this item. Please try again."}
+            {error}
           </p>
         )}
         <button
           type="submit"
           className={`${primaryButton} mt-2 w-full flex-wrap`}
-          disabled={busy || !item.isAvailable}
+          disabled={!item.isAvailable}
         >
-          <span>{busy ? "Saving…" : line ? "Update item" : "Add to cart"}</span>
+          <span>{line ? "Update item" : "Add to cart"}</span>
           <span aria-hidden="true">·</span>
           <strong className="font-mono">
             {peso(fromCentavos(unit * quantity))}

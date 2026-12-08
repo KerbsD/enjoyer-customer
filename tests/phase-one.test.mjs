@@ -23,7 +23,7 @@ test("timeouts abort stalled requests and preserve uncertain-write handling", as
   });
   try {
     await assert.rejects(
-      publicRequest("/tables/cart/items", { method: "POST", timeoutMs: 10 }),
+      publicRequest("/tables/checkout", { method: "POST", timeoutMs: 10 }),
       (error) => error instanceof ApiError && error.status === 0,
     );
     assert.equal(aborted, true);
@@ -37,7 +37,7 @@ test("truncated successful responses are treated as uncertain writes", async () 
   globalThis.fetch = async () => new Response('{"success":');
   try {
     await assert.rejects(
-      publicRequest("/tables/cart/items", { method: "POST" }),
+      publicRequest("/tables/checkout", { method: "POST" }),
       (error) => error instanceof ApiError && error.status === 0,
     );
   } finally {
@@ -56,7 +56,7 @@ test("the timeout also covers a stalled response body", async () => {
   });
   try {
     await assert.rejects(
-      publicRequest("/tables/cart/items", { method: "POST", timeoutMs: 10 }),
+      publicRequest("/tables/checkout", { method: "POST", timeoutMs: 10 }),
       (error) => error instanceof ApiError && error.status === 0,
     );
   } finally {
@@ -102,7 +102,6 @@ test("resume keeps the remembered session out of the URL", async () => {
             status: "pending",
             createdAt: new Date().toISOString(),
           },
-          cart: { id: "cart", version: 0 },
         },
       }),
       { headers: { "Content-Type": "application/json" } },

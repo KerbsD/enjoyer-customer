@@ -1,4 +1,4 @@
-import { Flame, Plus } from "lucide-react";
+import { Flame } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { primaryButton } from "@/components/button-styles";
 import { peso } from "@/lib/shop-format";

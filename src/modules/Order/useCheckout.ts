@@ -1,57 +1,30 @@
 import { useEffect, useRef, useState } from "react";
-
-import { getCart } from "@/api/cart";
-import { getVisitOrders, placeOrder } from "@/api/orders";
+import { placeOrder, resolveOrder, reviewOrder } from "@/api/orders";
 import { ApiError } from "@/api/public";
-import { PENDING_ORDER_KEY } from "@/constants/orders";
 import { messageFor, visitAccessLost } from "@/lib/public-error";
 import { tableTokenFromHash } from "@/lib/table-token";
-import { orderNameSchema, storedOrderAttemptSchema } from "@/schemas/orders";
-import type { Cart } from "@/types/cart";
-import type { OrderAttempt, OrderReceipt } from "@/types/orders";
-
-export const sameReviewedCart = (left: Cart, right: Cart) =>
-  left.id === right.id &&
-  left.version === right.version &&
-  left.reviewFingerprint === right.reviewFingerprint &&
-  left.totals.total === right.totals.total;
-
-function readAttempt(cartId: string | null) {
-  if (!cartId) return null;
-  try {
-    const parsed = storedOrderAttemptSchema.safeParse(
-      JSON.parse(sessionStorage.getItem(PENDING_ORDER_KEY) ?? "null"),
-    );
-    return parsed.success && parsed.data.cartId === cartId ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
+import type useLocalCart from "@/modules/Cart/useLocalCart";
+import type { CartLine } from "@/types/cart";
+import type { CheckoutReview, OrderReceipt } from "@/types/orders";
 
 function newRequestId() {
-  // getRandomValues works on local HTTP QR testing origins as well as HTTPS.
+  // getRandomValues is available on local HTTP test origins too.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+type CheckoutActivity = "reviewing" | "placing" | "checking";
+
 export default function useCheckout(
-  sessionId: string | null,
-  cartId: string | null,
+  cart: ReturnType<typeof useLocalCart>,
   endVisit: (error?: ApiError) => void,
-  refreshCart: () => void,
-  applyPlacementCart: (cart: Cart) => void,
   refreshPublic: () => void,
 ) {
-  const [attempt, setAttempt] = useState<OrderAttempt | null>(() =>
-    readAttempt(cartId),
-  );
-  const [busy, setBusy] = useState(false);
-  const [canRetry, setCanRetry] = useState(false);
+  const [review, setReview] = useState<{ quote: CheckoutReview; lines: CartLine[]; priceChanged: boolean } | null>(null);
+  const [activity, setActivity] = useState<CheckoutActivity | null>(null);
   const [notice, setNotice] = useState("");
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
   const inFlight = useRef(false);
@@ -60,285 +33,117 @@ export default function useCheckout(
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    // Scrub nicknames saved by older builds without losing the request ID.
-    try {
-      const raw = sessionStorage.getItem(PENDING_ORDER_KEY);
-      if (raw) {
-        const stored = storedOrderAttemptSchema.safeParse(JSON.parse(raw));
-        if (stored.success)
-          sessionStorage.setItem(
-            PENDING_ORDER_KEY,
-            JSON.stringify(stored.data),
-          );
-        else sessionStorage.removeItem(PENDING_ORDER_KEY);
-      }
-    } catch {
-      // Checkout remains usable if browser storage is unavailable.
-    }
     return () => controller.abort();
   }, []);
 
-  function remember(value: OrderAttempt | null) {
-    setAttempt(value);
-    try {
-      if (value)
-        sessionStorage.setItem(
-          PENDING_ORDER_KEY,
-          JSON.stringify(storedOrderAttemptSchema.parse(value)),
-        );
-      else if (readAttempt(cartId))
-        sessionStorage.removeItem(PENDING_ORDER_KEY);
-    } catch {
-      // Recovery is still available in memory if browser storage is blocked.
-    }
-  }
-
-  function complete(value: OrderReceipt) {
-    setReceipt(value);
-    setNotice("");
-    remember(null);
-  }
-
-  function acceptPlacement(result: Awaited<ReturnType<typeof placeOrder>>) {
-    if (result.order.tableSessionId !== sessionId)
-      throw new ApiError("The shop returned an unexpected order response.", 0);
-    if (result.cart) applyPlacementCart(result.cart);
-    complete({
-      order: result.order,
-      ordersRemaining: result.summary.ordersRemaining,
-    });
-  }
-
-  async function resolveAttempt(
-    pending: OrderAttempt,
-    token: string,
-    signal: AbortSignal,
-    active: () => boolean,
-    reason: string,
-  ) {
-    try {
-      const result = await placeOrder(
-        token,
-        { ...pending, resolveOnly: true },
-        signal,
-      );
-      if (active()) acceptPlacement(result);
-    } catch (error) {
-      if (!active()) return;
-      if (visitAccessLost(error)) return endVisit(error);
-      if (error instanceof ApiError && error.code === "ORDER_ATTEMPT_CLOSED") {
-        remember(null);
-        setNotice(`This order wasn't placed. ${reason}`);
-      } else {
-        setNotice(
-          `${reason} We couldn't verify whether the order was placed. Check again or ask staff.`,
-        );
-      }
-    }
-  }
-
-  const refreshAfterRejection = (error: ApiError) => {
-    if (
-      error.code === "STORE_CLOSED" ||
-      error.code?.startsWith("MENU_ITEM_") ||
-      error.code?.startsWith("OPTION_")
-    )
-      refreshPublic();
-  };
-
   async function run(
-    action: (
-      token: string,
-      signal: AbortSignal,
-      active: () => boolean,
-    ) => Promise<void>,
+    next: CheckoutActivity,
+    action: (token: string, signal: AbortSignal, active: () => boolean) => Promise<void>,
   ) {
     const token = tableTokenFromHash(window.location.hash);
     const signal = lifetime.current?.signal;
-    if (
-      !token ||
-      !sessionId ||
-      !cartId ||
-      !signal ||
-      signal.aborted ||
-      inFlight.current
-    )
-      return;
-    const active = () =>
-      !signal.aborted && tableTokenFromHash(window.location.hash) === token;
+    if (!token || !signal || signal.aborted || inFlight.current) return;
+    const active = () => !signal.aborted && tableTokenFromHash(window.location.hash) === token;
     inFlight.current = true;
-    setBusy(true);
-    setCanRetry(false);
+    setActivity(next);
     setNotice("");
     try {
       await action(token, signal, active);
     } finally {
       inFlight.current = false;
-      if (active()) {
-        setBusy(false);
-        refreshCart();
-      }
+      if (active()) setActivity(null);
     }
   }
 
-  async function reconcile(
-    pending: OrderAttempt,
-    token: string,
-    signal: AbortSignal,
-    active: () => boolean,
-  ) {
-    try {
-      // Read the cart first. If its version advanced, a later order lookup
-      // can rule out this attempt: it can no longer commit against that cart.
-      const { data: cart } = await getCart(token, signal);
-      if (!active()) return;
-      if (cart.id !== pending.cartId) return endVisit();
-      const result = await getVisitOrders(token, sessionId!, signal);
-      if (!active()) return;
-      const order = result.orders.find(
-        (item) =>
-          item.id === pending.requestId && item.tableSessionId === sessionId,
-      );
-      if (order) {
-        complete({ order, ordersRemaining: result.summary.ordersRemaining });
-      } else if (cart.version > pending.version) {
-        remember(null);
-        setNotice(
-          "This order wasn't placed. The shared cart changed; review it before placing an order.",
-        );
-      } else if (
-        cart.version === pending.version &&
-        (cart.totals.total !== pending.total ||
-          cart.reviewFingerprint !== pending.reviewFingerprint)
-      ) {
-        await resolveAttempt(
-          pending,
-          token,
-          signal,
-          active,
-          "The cart or its prices changed. Review the latest cart before ordering.",
-        );
-      } else if (cart.version === pending.version && !pending.customerName) {
-        await resolveAttempt(
-          pending,
-          token,
-          signal,
-          active,
-          "Review the cart and enter a name before placing an order.",
-        );
-      } else if (cart.version === pending.version) {
-        setCanRetry(true);
-        setNotice(
-          "No matching order yet. You can check again or retry the same order without creating a duplicate.",
-        );
-      } else {
-        setNotice(
-          "We still can't confirm the order. Check again or ask staff before placing another order.",
-        );
-      }
-    } catch (error) {
-      if (!active()) return;
-      if (visitAccessLost(error)) endVisit(error);
-      else
-        setNotice(
-          "We couldn't verify whether the order was placed. Check again or ask staff before ordering again.",
-        );
-    }
+  function finish(requestId: string, result: Awaited<ReturnType<typeof placeOrder>>) {
+    cart.finishAttempt(requestId, true);
+    setReceipt({ order: result.order, ordersRemaining: result.summary.ordersRemaining });
   }
 
-  function submit(pending: OrderAttempt, reviewed?: Cart) {
-    return run(async (token, signal, active) => {
-      if (reviewed) {
-        try {
-          const { data } = await getCart(token, signal);
-          if (!active()) return;
-          if (data.id !== cartId) return endVisit();
-          if (!sameReviewedCart(data, reviewed)) {
-            setNotice(
-              "Nothing was sent. The cart or its prices changed. Review the latest cart first.",
-            );
-            return;
-          }
-        } catch (error) {
-          if (!active()) return;
-          if (visitAccessLost(error)) endVisit(error);
-          else
-            setNotice(
-              `Nothing was sent. Couldn't check the latest cart. ${messageFor(error)}`,
-            );
-          return;
-        }
-      }
-      remember(pending);
+  function refreshIfChanged(error: ApiError) {
+    if (error.code === "STORE_CLOSED" || error.code === "CHECKOUT_REVIEW_REQUIRED" ||
+        error.code?.startsWith("MENU_ITEM_") || error.code?.startsWith("OPTION_"))
+      refreshPublic();
+  }
+
+  function requestReview() {
+    const draft = cart.draft;
+    if (!draft?.lines.length || draft.requestId) return;
+    setReview(null);
+    void run("reviewing", async (token, signal, active) => {
       try {
-        const result = await placeOrder(token, pending, signal);
-        if (!active()) return;
-        acceptPlacement(result);
+        const quote = await reviewOrder(token, draft.sessionId, draft.lines, signal);
+        if (active()) setReview({
+          quote,
+          lines: draft.lines,
+          priceChanged: quote.totals.total !== cart.totals.total ||
+            quote.items.some((item, index) => {
+              const estimate = cart.lines[index];
+              return !estimate || item.menuItem.price !== estimate.menuItem.price ||
+                item.options.some((option) =>
+                  option.priceDelta !== estimate.options.find((previous) => previous.id === option.id)?.priceDelta);
+            }),
+        });
       } catch (error) {
         if (!active()) return;
         if (visitAccessLost(error)) return endVisit(error);
-        if (
-          !(error instanceof ApiError) ||
-          error.status === 0 ||
-          error.status >= 500 ||
-          error.status === 429
-        ) {
-          await reconcile(pending, token, signal, active);
-          return;
-        }
-        const reason =
-          error.code === "CART_VERSION_CONFLICT"
-            ? "The cart or its prices changed. Review the latest cart before placing an order."
-            : messageFor(error);
-        refreshAfterRejection(error);
-        if (!reviewed) {
-          await resolveAttempt(pending, token, signal, active, reason);
+        if (error instanceof ApiError) refreshIfChanged(error);
+        setNotice(messageFor(error));
+      }
+    });
+  }
+
+  function place(customerName: string) {
+    const draft = cart.draft;
+    if (!draft || !review || draft.requestId || draft.lines !== review.lines) return;
+    void run("placing", async (token, signal, active) => {
+      const requestId = newRequestId();
+      if (!cart.startAttempt(requestId)) return;
+      setReview(null);
+      try {
+        const result = await placeOrder(token, { sessionId: draft.sessionId, requestId },
+          review.lines, review.quote.reviewToken, customerName, signal);
+        if (active()) finish(requestId, result);
+      } catch (error) {
+        if (!active()) return;
+        if (visitAccessLost(error)) return endVisit(error);
+        if (error instanceof ApiError && error.status > 0 &&
+          error.status < 500 && error.status !== 429 && error.code !== "CHECKOUT_REQUEST_CONFLICT") {
+          cart.finishAttempt(requestId, false);
+          refreshIfChanged(error);
+          setNotice(messageFor(error));
         } else {
-          remember(null);
-          setNotice(reason);
+          setNotice("We couldn't confirm whether the order was placed. Check its status before ordering again.");
+        }
+      }
+    });
+  }
+
+  function check() {
+    const draft = cart.draft;
+    if (!draft?.requestId) return;
+    const { requestId, sessionId } = draft;
+    void run("checking", async (token, signal, active) => {
+      try {
+        const result = await resolveOrder(token, { sessionId, requestId }, signal);
+        if (active()) finish(requestId, result);
+      } catch (error) {
+        if (!active()) return;
+        if (visitAccessLost(error)) return endVisit(error);
+        if (error instanceof ApiError && error.code === "ORDER_ATTEMPT_CLOSED") {
+          cart.finishAttempt(requestId, false);
+          setNotice("This order wasn't placed. Your draft is still here; review it to try again.");
+        } else {
+          setNotice("We couldn't verify your order. Try checking again when you're connected.");
         }
       }
     });
   }
 
   return {
-    attempt,
-    busy,
-    notice,
-    receipt,
-    canRetry,
-    place: (cart: Cart, customerName: string) => {
-      const name = orderNameSchema.safeParse(customerName);
-      if (
-        !name.success ||
-        attempt ||
-        cart.id !== cartId ||
-        !cart.items.length ||
-        inFlight.current
-      )
-        return;
-      void submit(
-        {
-          requestId: newRequestId(),
-          cartId,
-          version: cart.version,
-          total: cart.totals.total,
-          reviewFingerprint: cart.reviewFingerprint,
-          customerName: name.data,
-        },
-        cart,
-      );
-    },
-    check: () => {
-      if (attempt)
-        void run((token, signal, active) =>
-          reconcile(attempt, token, signal, active),
-        );
-    },
-    retry: () => {
-      if (attempt?.customerName && canRetry) void submit(attempt);
-    },
+    review: review?.lines === cart.draft?.lines ? review : null,
+    activity, notice, receipt, requestReview, place, check,
+    discardReview: () => setReview(null),
     dismiss: () => setReceipt(null),
-    clearNotice: () => setNotice(""),
   };
 }

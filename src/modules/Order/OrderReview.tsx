@@ -10,8 +10,8 @@ import type { OrderConfirmationProps, OrderReviewProps } from "@/types/orders";
 
 export function OrderReview({
   cart,
+  priceChanged,
   tableName,
-  changed,
   disabled,
   heading,
   onBack,
@@ -26,7 +26,7 @@ export function OrderReview({
       aria-labelledby="order-review"
       onSubmit={(event) => {
         event.preventDefault();
-        if (changed || disabled) return;
+        if (disabled) return;
         const result = orderNameSchema.safeParse(name);
         if (!result.success) {
           setNameError(true);
@@ -47,9 +47,14 @@ export function OrderReview({
         </h3>
         <p className="text-sm text-secondary">{tableName}</p>
       </div>
+      {priceChanged && (
+        <p role="status" className="text-sm font-bold">
+          Prices changed from your cart estimate. Check the updated total below before placing your order.
+        </p>
+      )}
       <ul className="divide-y divide-line border-y border-line">
-        {cart.items.map((line) => (
-          <li key={line.id} className="py-3 text-sm">
+        {cart.items.map((line, index) => (
+          <li key={index} className="py-3 text-sm">
             <div className="flex justify-between gap-3 font-bold">
               <span className="wrap-anywhere">
                 {line.quantity} × {line.menuItem.name}
@@ -104,18 +109,13 @@ export function OrderReview({
           </p>
         )}
       </div>
-      {changed && (
-        <p role="alert" className="text-sm font-bold">
-          The cart changed. Go back and review the latest cart.
-        </p>
-      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button type="button" className={actionButton} onClick={onBack}>
           Back to cart
         </button>
         <button
           type="submit"
-          disabled={changed || disabled}
+          disabled={disabled}
           className={primaryButton}
         >
           Place order

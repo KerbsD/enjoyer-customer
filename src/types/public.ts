@@ -33,7 +33,6 @@ export type Table = { id: number; name: string; orderLimit: number };
 export type TableVisit = {
   table: Table;
   session: { id: string; status: "pending" | "open"; createdAt: string };
-  cart: { id: string; version: number };
 };
 export type OpenTable = TableVisit & { created: boolean };
 export type StoreDay = {

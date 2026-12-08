@@ -6,15 +6,12 @@ import type { CartLine } from "@/types/cart";
 export default function useItemEditor() {
   const [editing, setEditing] = useState<{
     item: PublicItem;
-    version: number;
     line?: CartLine;
   } | null>(null);
   return {
     editing,
-    openItem: (item: PublicItem, version: number) =>
-      setEditing({ item, version }),
-    editLine: (item: PublicItem, line: CartLine, version: number) =>
-      setEditing({ item, line, version }),
+    openItem: (item: PublicItem) => setEditing({ item }),
+    editLine: (item: PublicItem, line: CartLine) => setEditing({ item, line }),
     closeEditor: () => setEditing(null),
   };
 }

@@ -135,6 +135,28 @@ Nicknames are not persisted in browser storage. The network slice did not change
 
 **Done when:** automated checks pass and the real API + real QR flow is verified on common phones before codes are handed to customers.
 
+**Local verification:** `npm run test:live` runs the QR journey against the
+real API and a disposable PostgreSQL database. It covers 320px and 390px
+browser sessions, customization and shared checkout, SSE and real polling
+after interrupting one stream, refresh and connection recovery, customer
+cancellation, keyboard focus, automated accessibility, QR download and print
+responses, CORS, and denial of staff APIs to a table credential. Mocked
+browser and unit suites remain separate.
+
+The local API was also exercised for sold-out and hidden items, a closed
+holiday, simultaneous cart writes, staff cancellation and payment, order
+limits, first-order expiry, table close and idle expiry. A downloaded QR PNG
+decoded to the configured local customer URL, with the credential in the
+fragment, and the printable sheet embedded the downloaded SVG for that table.
+The test table credentials were absent from the local API request logs.
+
+**Before distributing QR codes:** scan the downloaded and printed codes with
+real iOS and Android phones, run the flow with VoiceOver and TalkBack, and
+repeat the customer-origin CORS and credential-leak checks on the deployed
+HTTPS origins, including proxy/access logs and any analytics. Verify actual
+café guest Wi-Fi and mobile data as described in Phase 6. The local browser
+and API results do not cover these deployment and device checks.
+
 ## Phase 8 — API checkout without a shared cart
 
 **Goal:** a phone can submit its own reviewed items to the current visit without creating, fetching, or updating a server cart.
@@ -156,15 +178,22 @@ Nicknames are not persisted in browser storage. The network slice did not change
 
 **Done when:** the browser tests show that local edits cause no cart requests, two phones retain separate drafts while seeing the same placed orders, and refresh, repricing, failed submission, and expired visits behave as expected.
 
+The customer browser opens visits without a server cart and uses the
+Phase 8 review, placement and resolution endpoints. The local browser suite
+covers same-tab restoration, offline edits, repricing, lost responses,
+uncertain attempts after a reload, and discarding drafts on visit changes.
+The live suite uses two independent browser sessions to verify separate
+drafts and shared order tracking without API cart traffic.
+
 ## Phase 10 — Cutover, cleanup, and release sign-off
 
-**Goal:** retire shared-cart infrastructure after the local-cart flow passes live verification.
+**Local cutover:** The app has not been deployed for café use, so there were no deployed legacy clients or active café visits to migrate. Removed the shared-cart routes, legacy `POST /tables/orders` placement, server cart fields in visits and staff views, and cart revisions in realtime. `0009_remove_shared_carts.sql` removes the shared-cart tables and preserves visits, order history, and checkout receipts. The migration was applied to the disposable test database.
 
-- Coordinate the API/customer rollout and any staff-facing contract changes. Let active legacy visits finish before disabling shared-cart access. Unsubmitted shared drafts are not copied into each phone’s local cart; if an active visit must be switched, communicate that its shared draft must be re-entered. Preserve placed orders and current order history.
-- Remove the legacy `/tables/cart` routes, cart revisions in realtime, cart fields in visit responses, and unused client and API code after confirming there are no remaining consumers. Retire cart tables through a separate migration after the rollback window. Update `../specs.md` and the API and customer documentation for the new flow.
-- Repeat the Phase 7 release checks on a running API and a disposable table, replacing shared-cart conflict cases with two-phone draft isolation and concurrent checkout tests. Verify same-tab recovery, lost-response retries, price changes, staff handoff, cancellation, session expiry, guest Wi-Fi restrictions, and SSE/polling fallback using two phones and a real QR.
+**Local verification:** The browser and PostgreSQL suites cover separate drafts, concurrent checkout at the first-order gate and last slot, staff handoff, lost-response recovery, repricing, cancellation, ended visits, ordering-network rejection, and SSE/polling fallback.
 
-**Done when:** no deployed client calls legacy cart endpoints, the two-phone flow passes live checks, and placed orders and visit limits behave the same after cutover.
+**Physical-device sign-off (local Wi-Fi):** Both phones scanned the real QR, and the second phone respected the first order's pending-confirmation gate. VoiceOver on iOS and TalkBack on Android passed hands-on testing.
+
+**At the first deployment, before distributing QR codes:** Verify the public HTTPS origins, customer-origin CORS, QR credential handling in proxy logs and analytics, and ordering from café guest Wi-Fi versus mobile data.
 
 ## Boundaries and decisions to confirm during implementation
 

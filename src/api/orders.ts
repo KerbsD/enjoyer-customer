@@ -1,40 +1,58 @@
 import { ApiError, publicRequest } from "@/api/public";
 import {
   placementSchema,
+  checkoutReviewSchema,
   tableOrderSchema,
   visitOrdersSchema,
 } from "@/schemas/orders";
-import type { OrderAttempt } from "@/types/orders";
+import { draftSelection } from "@/lib/local-draft";
+import type { CartLine } from "@/types/cart";
 
 const invalidResponse = () =>
   new ApiError("The shop returned an unexpected order response.", 0);
 
-export async function placeOrder(
+type Attempt = { sessionId: string; requestId: string };
+
+export async function reviewOrder(token: string, sessionId: string, lines: CartLine[], signal: AbortSignal) {
+  const items = lines.map(draftSelection);
+  const response = await publicRequest<{ data?: unknown }>("/tables/checkout/review", {
+    method: "POST", tableToken: token, body: { sessionId, items }, signal,
+  });
+  const parsed = checkoutReviewSchema.safeParse(response.data);
+  if (!parsed.success || parsed.data.sessionId !== sessionId ||
+      JSON.stringify(parsed.data.items.map(draftSelection)) !== JSON.stringify(items))
+    throw invalidResponse();
+  return parsed.data;
+}
+
+export function placeOrder(
   token: string,
-  body: OrderAttempt & { resolveOnly?: true },
+  attempt: Attempt,
+  lines: CartLine[],
+  reviewToken: string,
+  customerName: string,
   signal: AbortSignal,
 ) {
-  const result = await publicRequest<{ data?: unknown }>("/tables/orders", {
+  const submission = {
+    ...attempt, items: lines.map(draftSelection), reviewToken, customerName,
+  };
+  return checkout("/tables/checkout", token, submission, signal);
+}
+
+export const resolveOrder = (token: string, attempt: Attempt, signal: AbortSignal) =>
+  checkout("/tables/checkout/resolve", token, attempt, signal);
+
+async function checkout(path: string, token: string, body: Attempt, signal: AbortSignal) {
+  const result = await publicRequest<{ data?: unknown }>(path, {
     method: "POST",
     tableToken: token,
-    // Resolution never creates an order and does not need the guest's name.
-    body: body.resolveOnly
-      ? {
-          requestId: body.requestId,
-          cartId: body.cartId,
-          version: body.version,
-          total: body.total,
-          reviewFingerprint: body.reviewFingerprint,
-          resolveOnly: true,
-        }
-      : body,
+    body,
     signal,
   });
   const parsed = placementSchema.safeParse(result.data);
   if (
     !parsed.success ||
-    parsed.data.order.id !== body.requestId ||
-    (parsed.data.cart && parsed.data.cart.id !== body.cartId)
+    parsed.data.order.tableSessionId !== body.sessionId
   )
     throw invalidResponse();
   return parsed.data;

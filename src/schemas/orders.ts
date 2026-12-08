@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { cartSchema } from "@/schemas/cart";
+import { cartTotalsSchema, pricedLineSchema } from "@/schemas/cart";
 import { ORDER_NAME_MAX_LENGTH } from "@/constants/orders";
 
 const money = z.string().regex(/^\d+\.\d{2}$/);
@@ -16,18 +16,11 @@ export const orderNameSchema = z
     "Enter a single-line name.",
   );
 
-export const orderAttemptSchema = z.object({
-  requestId: z.uuidv4(),
-  cartId: z.uuid(),
-  version: count,
-  total: money,
-  reviewFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-  // The name stays in memory for same-page retries only.
-  customerName: orderNameSchema.optional(),
-});
-
-export const storedOrderAttemptSchema = orderAttemptSchema.omit({
-  customerName: true,
+export const checkoutReviewSchema = z.object({
+  sessionId: z.uuid(),
+  items: z.array(pricedLineSchema).min(1),
+  totals: cartTotalsSchema,
+  reviewToken: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
 const order = z.object({
@@ -50,7 +43,6 @@ const summary = z.object({ ordersRemaining: count });
 
 export const placementSchema = z.object({
   order,
-  cart: cartSchema.nullable(),
   summary,
 });
 

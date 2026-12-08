@@ -9,14 +9,13 @@ import type { Table } from "@/types/public";
 type Refresh = () => Promise<boolean | undefined>;
 
 export default function useVisitRealtime({
-  tableId, sessionId, endVisit, updateTable, refreshCart, refreshOrders,
+  tableId, sessionId, endVisit, updateTable, refreshOrders,
   refreshMenu, refreshStore,
 }: {
   tableId: number | null;
   sessionId: string | null;
   endVisit: (error?: ApiError) => void;
   updateTable: (sessionId: string, table: Table) => void;
-  refreshCart: Refresh;
   refreshOrders: Refresh;
   refreshMenu: Refresh;
   refreshStore: Refresh;
@@ -68,7 +67,6 @@ export default function useVisitRealtime({
       onChange: async (_state, changed) => {
         if (!active()) throw new Error("Visit no longer active");
         const updates: Promise<boolean | undefined>[] = [];
-        if (changed.includes("cart") || changed.includes("menu")) updates.push(refreshCart());
         if (changed.includes("orders") || changed.includes("tables")) updates.push(refreshOrders());
         if (changed.includes("tables")) updates.push(refreshTable());
         if (changed.includes("menu")) updates.push(refreshMenu());
@@ -79,7 +77,7 @@ export default function useVisitRealtime({
       },
     });
     return () => controller.abort();
-  }, [tableId, sessionId, endVisit, updateTable, refreshCart, refreshOrders, refreshMenu, refreshStore]);
+  }, [tableId, sessionId, endVisit, updateTable, refreshOrders, refreshMenu, refreshStore]);
 
   return status;
 }

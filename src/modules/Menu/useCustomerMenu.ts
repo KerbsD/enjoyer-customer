@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import useItemEditor from "./useItemEditor";
 import usePublicMenu from "./usePublicMenu";
 import useTableVisit from "./useTableVisit";
-import useSharedCart from "@/modules/Cart/useSharedCart";
+import useLocalCart from "@/modules/Cart/useLocalCart";
 import useCheckout from "@/modules/Order/useCheckout";
 import useTableOrders from "@/modules/Order/useTableOrders";
 import useVisitRealtime from "./useVisitRealtime";
@@ -18,27 +18,18 @@ export function useCustomerMenu({
     usePublicMenu();
   const { table, retryTable, resetVisit, endVisit, updateTable } = visit;
   const sessionId = table.kind === "ready" ? table.sessionId : null;
-  const cartId = table.kind === "ready" ? table.cartId : null;
-  const cart = useSharedCart(sessionId, cartId, endVisit, retryPublic);
+  const cart = useLocalCart(sessionId, menu.kind === "ready" ? menu.data : undefined);
   const orders = useTableOrders(sessionId, endVisit);
   const realtimeStatus = useVisitRealtime({
     tableId: table.kind === "ready" ? table.table.id : null,
     sessionId,
     endVisit,
     updateTable,
-    refreshCart: cart.syncCart,
     refreshOrders: orders.refresh,
     refreshMenu,
     refreshStore,
   });
-  const checkout = useCheckout(
-    sessionId,
-    cartId,
-    endVisit,
-    cart.refreshCart,
-    cart.applyPlacementCart,
-    retryPublic,
-  );
+  const checkout = useCheckout(cart, endVisit, retryPublic);
   const { refresh: refreshOrders } = orders;
   const placedOrderId = checkout.receipt?.order.id;
   useEffect(() => {
@@ -54,17 +45,8 @@ export function useCustomerMenu({
     table.kind === "ready" &&
     store.kind === "ready" &&
     store.data.isOpen &&
-    cart.state.kind === "ready" &&
-    !cart.needsReview &&
-    !cart.busy &&
-    !checkout.busy &&
-    !checkout.attempt;
-  const findItem = (id: number) =>
-    menu.kind === "ready"
-      ? menu.data
-          .flatMap((category) => category.items)
-          .find((item) => item.id === id)
-      : undefined;
+    !checkout.activity &&
+    !cart.draft?.requestId;
 
   return {
     table,
@@ -77,7 +59,6 @@ export function useCustomerMenu({
     menu,
     editor,
     canAdd,
-    findItem,
     retryTable,
     resetVisit,
   };

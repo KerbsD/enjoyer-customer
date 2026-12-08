@@ -26,7 +26,6 @@ export function useItemCustomizer({
       .map((option) => option.id) ?? [],
   );
   const [error, setError] = useState("");
-  const [attempted, setAttempted] = useState(false);
 
   const toggle = (groupId: number, optionId: number, maxSelections: number) => {
     setError("");
@@ -47,7 +46,7 @@ export function useItemCustomizer({
     });
   };
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const result = customizationSchema(item).safeParse({
       quantity,
@@ -63,11 +62,8 @@ export function useItemCustomizer({
       );
       return;
     }
-    setError("");
-    setAttempted(false);
-    const outcome = await onSave(result.data);
-    // Keep ordinary API failures in view; conflicts need a fresh cart review.
-    if (outcome === "error") setAttempted(true);
+    const issue = onSave(result.data);
+    if (issue) setError(issue);
     else onClose();
   };
 
@@ -89,7 +85,6 @@ export function useItemCustomizer({
     quantity,
     setQuantity,
     error,
-    attempted,
     unit,
   };
 }

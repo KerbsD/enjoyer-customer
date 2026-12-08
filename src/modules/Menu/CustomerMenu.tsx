@@ -9,7 +9,7 @@ import { actionButton, primaryButton } from "@/components/button-styles";
 import type { StoreStatus } from "@/types/public";
 import { shopClock, shopTime } from "@/lib/shop-format";
 
-import SharedCart from "@/modules/Cart/SharedCart";
+import LocalCart from "@/modules/Cart/LocalCart";
 import TableOrders from "@/modules/Order/TableOrders";
 import ItemCustomizer from "./ItemCustomizer";
 import MenuCategories from "./MenuCategories";
@@ -62,7 +62,7 @@ export default function CustomerMenu({
   // Cart, editor, pending dialog transitions and review state belong to one visit.
   const key =
     table.kind === "ready"
-      ? `${table.table.id}:${table.sessionId}:${table.cartId}`
+      ? `${table.table.id}:${table.sessionId}`
       : table.kind;
   useEffect(() => {
     if (lastScreen.current === showingMenu) return;
@@ -125,7 +125,6 @@ function CustomerMenuContent({
     menu,
     editor,
     canAdd,
-    findItem,
     retryTable,
     resetVisit,
   } = useCustomerMenu({ mode, visit });
@@ -323,22 +322,6 @@ function CustomerMenuContent({
               )}
             </div>
           )}
-          {table.kind === "ready" && cart.state.kind === "error" && (
-            <div
-              className="mt-4.5 rounded-lg border border-line px-4 py-3 text-sm"
-              role="alert"
-            >
-              We couldn&apos;t load your shared cart. {cart.state.message}{" "}
-              <button
-                className="ml-2 rounded-md bg-accent px-2.25 py-1 font-extrabold"
-                type="button"
-                onClick={cart.refreshCart}
-              >
-                Try again
-              </button>
-            </div>
-          )}
-
           {menu.kind === "loading" && (
             <div className="py-10.5 text-secondary" role="status">
               Bringing up the menu…
@@ -360,10 +343,7 @@ function CustomerMenuContent({
             <MenuCategories
               categories={menu.data}
               canAdd={canAdd}
-              onSelect={(item) => {
-                if (cart.state.kind === "ready")
-                  editor.openItem(item, cart.state.data.version);
-              }}
+              onSelect={editor.openItem}
             />
           )}
         </div>
@@ -378,27 +358,12 @@ function CustomerMenuContent({
                 canOrder={canAdd && menu.kind === "ready"}
                 orders={orders}
               />
-              <SharedCart
+              <LocalCart
                 table={table.table}
                 checkout={checkout}
-                state={cart.state}
-                busy={cart.busy}
-                notice={cart.notice}
-                needsReview={cart.needsReview}
-                canReview={cart.canReview}
-                revealId={cart.revealId}
-                customizing={!!editor.editing}
-                menuReady={menu.kind === "ready"}
-                canEdit={store.kind === "ready" && store.data.isOpen}
-                findItem={(line) => findItem(line.menuItem.id)}
-                onEdit={(item, line) => {
-                  if (cart.state.kind === "ready")
-                    editor.editLine(item, line, cart.state.data.version);
-                }}
-                onRemove={cart.removeItem}
-                onClear={cart.clearItems}
-                onRefresh={cart.refreshCart}
-                onReview={cart.acknowledgeReview}
+                cart={cart}
+                storeOpen={store.kind === "ready" && store.data.isOpen}
+                onEdit={editor.editLine}
               />
             </div>
           </div>
@@ -413,22 +378,8 @@ function CustomerMenuContent({
           key={`${editor.editing.item.id}:${editor.editing.line?.id ?? "new"}`}
           item={editor.editing.item}
           line={editor.editing.line}
-          busy={cart.busy || cart.needsReview}
-          actionError={cart.notice}
           onClose={editor.closeEditor}
-          onSave={(form) =>
-            editor.editing?.line
-              ? cart.updateItem(
-                  editor.editing.line.id,
-                  form,
-                  editor.editing.version,
-                )
-              : cart.addItem(
-                  editor.editing!.item.id,
-                  form,
-                  editor.editing!.version,
-                )
-          }
+          onSave={(form) => cart.saveItem(editor.editing!.item, form, editor.editing!.line?.id)}
         />
       )}
     </div>

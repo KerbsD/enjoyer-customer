@@ -1,6 +1,6 @@
 import type { PublicCategory, PublicItem, Table } from "@/types/public";
 import type { CartCustomization } from "@/schemas/cart";
-import type { CartLine, CartActionResult } from "@/types/cart";
+import type { CartLine } from "@/types/cart";
 
 export type LoadState<T> =
   | { kind: "loading" }
@@ -12,14 +12,12 @@ export type TableState =
   | { kind: "missing" }
   | { kind: "error"; message: string }
   | { kind: "ended"; table: Table }
-  | { kind: "ready"; table: Table; sessionId: string; cartId: string };
+  | { kind: "ready"; table: Table; sessionId: string };
 
 export type ItemCustomizerProps = {
   item: PublicItem;
   line?: CartLine;
-  busy: boolean;
-  actionError: string;
-  onSave: (value: CartCustomization) => Promise<CartActionResult>;
+  onSave: (value: CartCustomization) => string | undefined;
   onClose: () => void;
 };
 

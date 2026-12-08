@@ -139,6 +139,7 @@ export default function TableOrders({
           <button
             ref={refreshButton}
             type="button"
+            aria-label="Refresh orders"
             className={`${actionButton} self-end`}
             aria-disabled={busy}
             onClick={() => {

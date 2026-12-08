@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, openTable, resumeTable, resolveTable } from "@/api/public";
 import { SESSION_KEY } from "@/constants/menu";
 import { PENDING_ORDER_KEY } from "@/constants/orders";
+import { discardLocalDraft } from "@/lib/local-draft";
 import { messageFor } from "@/lib/public-error";
 import { tableTokenFromHash } from "@/lib/table-token";
 import type { TableState } from "@/types/menu";
@@ -61,6 +62,7 @@ export default function useTableVisit(mode: "browse" | "table") {
     if (mode !== "table") return;
     const token = tableTokenFromHash(window.location.hash);
     if (!token) {
+      discardLocalDraft();
       let active = true;
       queueMicrotask(() => {
         if (active) setTable({ kind: "missing" });
@@ -70,11 +72,14 @@ export default function useTableVisit(mode: "browse" | "table") {
       };
     }
     const controller = new AbortController();
+    const active = () => !controller.signal.aborted &&
+      tableTokenFromHash(window.location.hash) === token;
 
     const load = async () => {
       setTable({ kind: "loading" });
       try {
         const resolved = (await resolveTable(token, controller.signal)).data;
+        if (!active()) return;
         const previous = rememberedVisit();
         if (previous?.tableId === resolved.id) {
           // Resume is one atomic, non-creating request. It returns the exact
@@ -84,18 +89,19 @@ export default function useTableVisit(mode: "browse" | "table") {
             const resumed = (
               await resumeTable(token, previous.sessionId, controller.signal)
             ).data;
-            if (resumed.session.id !== previous.sessionId) {
-              if (!controller.signal.aborted)
+            if (resumed.table.id !== resolved.id || resumed.session.id !== previous.sessionId) {
+              if (active()) {
+                discardLocalDraft();
                 setTable({ kind: "ended", table: resolved });
+              }
               return;
             }
-            if (!controller.signal.aborted) {
+            if (active()) {
               saveVisit(resumed.table.id, resumed.session.id);
               setTable({
                 kind: "ready",
                 table: resumed.table,
                 sessionId: resumed.session.id,
-                cartId: resumed.cart.id,
               });
             }
             return;
@@ -104,26 +110,33 @@ export default function useTableVisit(mode: "browse" | "table") {
               error instanceof ApiError &&
               error.code === "TABLE_SESSION_REQUIRED"
             ) {
-              if (!controller.signal.aborted)
+              if (active()) {
+                discardLocalDraft();
                 setTable({ kind: "ended", table: resolved });
+              }
               return;
             }
             throw error;
           }
         }
+        discardLocalDraft();
         const opened = (await openTable(token, controller.signal)).data;
-        if (!controller.signal.aborted) {
+        if (opened.table.id !== resolved.id)
+          throw new ApiError("The shop returned an unexpected table visit.", 0);
+        if (active()) {
           saveVisit(opened.table.id, opened.session.id);
           setTable({
             kind: "ready",
             table: opened.table,
             sessionId: opened.session.id,
-            cartId: opened.cart.id,
           });
         }
       } catch (error) {
-        if (!controller.signal.aborted)
+        if (active()) {
+          if (error instanceof ApiError && error.code === "INVALID_TABLE_QR")
+            discardLocalDraft();
           setTable({ kind: "error", message: messageFor(error) });
+        }
       }
     };
     void load();
@@ -142,6 +155,7 @@ export default function useTableVisit(mode: "browse" | "table") {
     const url = new URL(window.location.href);
     url.hash = "";
     window.history.replaceState(window.history.state, "", url);
+    discardLocalDraft();
     try {
       sessionStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(PENDING_ORDER_KEY);
@@ -153,6 +167,8 @@ export default function useTableVisit(mode: "browse" | "table") {
   };
 
   const endVisit = useCallback((error?: ApiError) => {
+    // Wi-Fi gating suspends access but does not end the visit.
+    if (error?.code !== "ORDERING_NETWORK_REQUIRED") discardLocalDraft();
     setTable((current) => {
       if (
         error?.code === "INVALID_TABLE_QR" ||
